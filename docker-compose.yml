@@ -1,0 +1,145 @@
+# Nyaya Platform — single-VPS dev stack (arch §23.2).
+#
+#   docker compose up -d                      # core services
+#   docker compose --profile observability up -d   # + prometheus/grafana
+#
+# All secrets come from .env (copy .env.example). Never commit .env.
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-nyaya_root_dev}
+      MYSQL_DATABASE: nyaya
+      MYSQL_USER: nyaya
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-nyaya_dev}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # caching_sha2_password is the default in MySQL 8.4
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No ports published to the host by default (LAN-only via compose network).
+
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 4gb
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./public-nyaya/backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_ENV: ${NYAYA_ENV:-development}
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    ports:
+      # Host port is configurable (NYAYA_API_PORT) in case 8000 is taken.
+      - "127.0.0.1:${NYAYA_API_PORT:-8000}:8000"
+
+  worker-extract:
+    build: ./public-nyaya/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --queues=extract --concurrency=2
+
+  worker-ai:
+    build: ./public-nyaya/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --queues=ai --concurrency=2
+
+  worker-sync:
+    build: ./public-nyaya/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --queues=sync --concurrency=1
+
+  worker-default:
+    build: ./public-nyaya/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --queues=default --concurrency=1
+
+  beat:
+    build: ./public-nyaya/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NYAYA_DATABASE_URL: mysql+pymysql://nyaya:${MYSQL_PASSWORD:-nyaya_dev}@mysql:3306/nyaya?charset=utf8mb4
+      NYAYA_REDIS_URL: redis://redis:6379/0
+      NYAYA_SECRET_KEY: ${NYAYA_SECRET_KEY:-dev-only-secret-change-me}
+    command: celery -A app.workers.celery_app.celery_app beat --loglevel=INFO
+
+  # --- Observability (opt-in profile) -----------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.53.1
+    profiles: ["observability"]
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana-oss:11.1.0
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-nyaya_dev}
+    volumes:
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  mysql_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
