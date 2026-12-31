@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="NYAYALIB — the legal-tech platform where your case documents never leave your Google Drive." />
+  <title>NYAYALIB — Legal tech that respects your documents</title>
+  <style>
+    :root { --ink:#101828; --soft:#475467; --accent:#0b5fff; --bg:#f7f8fa; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:"Segoe UI",system-ui,-apple-system,sans-serif; color:var(--ink); background:var(--bg); }
+    .wrap { max-width:960px; margin:0 auto; padding:0 1.5rem; }
+    header { background:#fff; border-bottom:1px solid #e4e7ec; }
+    .bar { display:flex; justify-content:space-between; align-items:center; padding:1rem 0; }
+    .brand { font-weight:800; letter-spacing:.08em; }
+    nav a { color:var(--soft); text-decoration:none; margin-left:1.5rem; font-size:.95rem; }
+    nav a:hover { color:var(--accent); }
+    .hero { text-align:center; padding:5rem 0 4rem; }
+    .hero h1 { font-size:2.6rem; margin:0 0 1rem; line-height:1.15; }
+    .hero p { font-size:1.2rem; color:var(--soft); max-width:640px; margin:0 auto 2rem; }
+    .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; padding:.75rem 1.6rem; border-radius:8px; font-weight:600; }
+    .btn:hover { background:#0847c2; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1.25rem; padding:2rem 0 4rem; }
+    .card { background:#fff; border:1px solid #e4e7ec; border-radius:12px; padding:1.5rem; }
+    .card h2 { margin:0 0 .5rem; font-size:1.1rem; }
+    .card p { margin:0; color:var(--soft); font-size:.95rem; }
+    .pricing { padding:2rem 0 4rem; }
+    .pricing h2 { text-align:center; font-size:1.8rem; }
+    .tiers { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:1.25rem; margin-top:1.5rem; }
+    .tier { background:#fff; border:1px solid #e4e7ec; border-radius:12px; padding:1.75rem; text-align:center; }
+    .tier .price { font-size:1.9rem; font-weight:800; margin:.5rem 0; }
+    .tier ul { list-style:none; padding:0; margin:1rem 0; color:var(--soft); font-size:.92rem; }
+    .tier li { padding:.25rem 0; }
+    footer { background:#fff; border-top:1px solid #e4e7ec; text-align:center; padding:1.5rem; color:var(--soft); font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <span class="brand">NYAYALIB</span>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="#pricing">Pricing</a>
+        <a href="http://localhost:5173/">App</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="wrap hero">
+      <h1>Your case. Your documents. Your control.</h1>
+      <p>NYAYALIB helps you manage your legal case with AI that shows its sources —
+         while your original documents never leave your Google Drive.</p>
+      <a class="btn" href="http://localhost:5173/">Get started</a>
+    </section>
+
+    <section class="wrap" id="how">
+      <div class="grid">
+        <div class="card">
+          <h2>Zero-storage</h2>
+          <p>We connect to your Google Drive and work with your documents in place.
+             Nothing is uploaded to our servers. Disconnect anytime and everything stays yours.</p>
+        </div>
+        <div class="card">
+          <h2>Fact-traceable AI</h2>
+          <p>Every AI-generated statement cites the document it came from.
+             Claims without a source are flagged for review, never presented as fact.</p>
+        </div>
+        <div class="card">
+          <h2>Honest lawyer discovery</h2>
+          <p>Recommendations are merit-based. Lawyers who pay for visibility get a
+             clear badge — never a hidden boost in the ranking.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap pricing" id="pricing">
+      <h2>Simple pricing</h2>
+      <div class="tiers">
+        <div class="tier">
+          <strong>Free</strong>
+          <div class="price">₹0</div>
+          <ul>
+            <li>Up to 200 KB of AI processing</li>
+            <li>Drive-connected case workspace</li>
+            <li>Court document tracking</li>
+          </ul>
+          <a class="btn" href="http://localhost:5173/">Start free</a>
+        </div>
+        <div class="tier">
+          <strong>Standard</strong>
+          <div class="price">₹999</div>
+          <ul>
+            <li>Higher AI processing limits</li>
+            <li>AI summaries &amp; reports</li>
+            <li>Priority document extraction</li>
+          </ul>
+          <a class="btn" href="http://localhost:5173/">Choose Standard</a>
+        </div>
+        <div class="tier">
+          <strong>Premium</strong>
+          <div class="price">₹3,999</div>
+          <ul>
+            <li>Everything in Standard</li>
+            <li>Senior counsel review (₹499/doc)</li>
+            <li>Multi-case management</li>
+          </ul>
+          <a class="btn" href="http://localhost:5173/">Choose Premium</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    © 2026 NYAYALIB · Built in Chennai · Serving India &amp; France
+  </footer>
+</body>
+</html>
