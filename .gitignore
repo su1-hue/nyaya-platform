@@ -1,0 +1,45 @@
+# --- Secrets & environment (NEVER commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+.pnpm-store/
+dist/
+*.tsbuildinfo
+.vite/
+
+# --- Docker / local data ---
+docker-data/
+*.sqlite3
+*.db
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# --- Test / build artifacts ---
+artifacts/
+tmp/

@@ -1,0 +1,320 @@
+# NYAYA PLATFORM — PROGRESS.md
+
+Living build checklist. Every phase and feature is listed in build order with its
+verification method. An item is marked `[x]` **only** after it has been implemented,
+built, tested (including re-running earlier tests), committed, and pushed.
+
+- Last updated: 2026-12-31
+- Branch: `main` · Remote: `origin` (github.com/su1-hue/nyaya-platform)
+- Tags: one per completed phase (`phase-N`)
+
+## Plan sources (authoritative)
+
+| Doc | Path in repo | Role |
+|---|---|---|
+| Implementation documentation (998 lines) | `docs/plans/Nyaya_Complete_Implementation_Documentation.md` | Build sequence, folder structure, phase P0–P10 |
+| System architecture (5227 lines, Edition 2) | `docs/plans/NAYA_SERVER_COMPLETE_SYSTEM_ARCHITECTURE.md` | Schema §8, API §21, case-number spec §32, decision register §35, phase plans §37 |
+
+## Global decisions (contradiction resolutions)
+
+Where the two plans conflict, the resolution below is used and flagged to the owner:
+
+| # | Conflict | Resolution |
+|---|---|---|
+| G-1 | Arch §25 mandates `apps/{api,web,admin,marketing}` + `infra/`; impl doc §2 declares `public-nyaya/{frontend,backend}` + `secure-transfer/` + `private-nyaya/` + `shared/` + `infrastructure/` as "the agreed simplified structure" | **Impl doc top-level folders win.** Arch doc's internal layouts live inside `public-nyaya/backend/app` (core/db/modules/workers) and `public-nyaya/frontend/src`. |
+| G-2 | Arch §19.1/§25 mandates a **separate** React admin app; impl doc tree has no admin folder | Admin app goes to `public-nyaya/admin` (built in Phase 7). |
+| G-3 | Arch §25 lists `apps/marketing`; impl doc tree omits it | Static marketing site at `public-nyaya/marketing` (no build step). |
+| G-4 | Two phase-numbering schemes: impl doc P0–P10 vs arch doc Phase 0–8 | **Arch doc Phase 0–8** (has the 15-field detailed plans §37.1–37.9). Impl doc P9 (Secure Transfer) and P10 (Private Nyaya) are post-launch segments mapped to the `secure-transfer/` and `private-nyaya/` folders — **not built before the Phase 8 launch gate**. |
+| G-5 | Queue naming: impl doc §18 lists 6 (default, sync, extract, ai, reports, ops); arch §20.5 lists 4 (extract, ai, sync, default) | **Arch doc wins: 4 queues.** `reports`/`ops` tasks route to `default`. |
+| G-6 | Case-number format: impl doc says don't hardcode until CD-1…CD-5 signed; arch §32 gives full spec, §35.5 planning rule says "building to the recommendations is safe" | Implement to the §35.1 recommendations (prefix `91` read from `system_settings.case_number_prefix`, 3-char division `CIV`/`CRI`, IST calendar day, sequence per day×state×division, NFKD slug ≤40). Format is config-driven so a later owner decision is a bounded change. |
+| G-7 | `auth_identities`: arch marks [E] (not at launch); impl doc lists it in Phase 1 DB domains | **Skip at launch** ([E]); table added in a later phase. §33.1 confirms register does not write it. |
+| G-8 | Admin MFA timing: impl doc Phase 1 includes admin MFA shell; arch O-12 gates it at Phase 6 | TOTP foundation (enroll/verify) built in Phase 1; step-up enforcement on admin mutations lands with the admin console in Phase 7. |
+| G-9 | Table count: ~55 (impl doc) vs ~62 (arch Edition 2) | **Arch Edition 2 (~62)** — it is the corrected edition. |
+| G-10 | MySQL vs Postgres | **MySQL 8.4** (mandate). |
+| G-11 | CD-7 conflict: B-2 says Chennai + France from day one; CD-7/O-8 recommend India-only launch | India-only launch, FR schema-ready. Decided at Phase 7 gate — not blocking now. |
+| G-12 | Arch §37.1 Phase 0 APIs: "GET /health, GET /api/v1/version only" | Add `/readyz` (DB+Redis readiness) as an operational extra; harmless and standard. |
+
+## Decision register status (arch §35)
+
+Gate 0 (project start) — proceeding on documented recommendations per the §35.5
+planning rule; owner may override at any gate:
+
+| ID | Topic | Working default used |
+|---|---|---|
+| CD-1 | `91` prefix | Fixed constant, read from `system_settings.case_number_prefix` (default `91`) |
+| CD-2 | Division code width | 3 chars: `CIV` / `CRI` |
+| CD-3 | Date timezone in number | IST (Asia/Calcutta) calendar day |
+| CD-4 | Sequence scope | per (day × state × division) |
+| CD-5 | Name normalisation | NFKD → transliterate → `[A-Z0-9-]` slug ≤40 chars (SHA-256 suffix on truncation) |
+| O-9 | Upload path | Direct-to-Drive only for originals |
+| O-2 | Business framing | Full server architecture; AI compute swappable |
+
+Later gates: Phase 3 → CD-8 · Phase 4 → O-1 · Phase 5 → CD-6, CD-9, O-3, O-5, O-7 ·
+Phase 6 → O-10, O-12 · Phase 7 → CD-7, O-8, O-11 · Pre-launch → O-6 · Post-launch → CD-10.
+
+---
+
+## Phase 0 — Foundations (arch §37.1)
+
+Goal: deployable, observable skeleton with CI/CD, secrets, environments, confirmed
+external dependencies.
+
+- [ ] **F0.1 Repo scaffold** — folder tree per impl doc §2 (`public-nyaya/{frontend,backend}`, `secure-transfer/`, `private-nyaya/`, `shared/`, `infrastructure/`, `docs/`, `scripts/`, `.github/`), root `README.md`, `.gitignore`, `.env.example`, plan docs copied to `docs/plans/`.
+  - Verify: tree present; `git status` clean; no `.env` tracked; `.env.example` lists every required var.
+- [ ] **F0.2 Backend skeleton** — `public-nyaya/backend`: FastAPI app, pydantic-settings config, JSON logging with `X-Request-Id`, error envelope `{data, meta, error}` with stable machine codes, router layout per §21 groups (auth, users, cases, categories, drive, documents, ai, conversation, lawyers, discovery, courts, payments, subscriptions, notifications, admin, internal), health endpoints `GET /healthz`, `GET /readyz`, `GET /api/v1/version`.
+  - Verify: app imports and boots; `curl /healthz` 200; `/api/v1/version` returns name+version; `/readyz` reports DB/Redis checks; unit tests pass.
+- [ ] **F0.3 DB layer + Alembic baseline** — SQLAlchemy 2.0 engine/session, `system_settings` table (typed JSON values, versioned) + seed (`case_number_prefix='91'`, `drive_folder_template`, recommendation weights v1, T&C version).
+  - Verify: `alembic upgrade head` from zero on real MySQL (Testcontainers); seed rows present; down/up idempotent.
+- [ ] **F0.4 Celery workers** — broker Redis 7, queues `extract`/`ai`/`sync`/`default` + beat, round-trip task.
+  - Verify: worker round-trip test (eager + real Redis via Testcontainers); queue routing test.
+- [ ] **F0.5 Docker Compose** — `docker-compose.yml`: api, worker-extract, worker-ai, worker-sync, worker-default, beat, mysql 8.4 (utf8mb4), redis 7 (AOF everysec, maxmemory 4gb); prometheus+grafana under `observability` profile; backend `Dockerfile`.
+  - Verify: `docker compose config` valid; `docker compose up` brings mysql/redis/api/worker to healthy; `/readyz` green inside the stack.
+- [ ] **F0.6 Frontend shell** — `public-nyaya/frontend`: React 19 + Vite + TS, react-router v7, TanStack Query, Zustand, i18next (en + ta), layout + landing page, error/loading conventions.
+  - Verify: `pnpm build` (tsc + vite) passes; dev server renders landing page.
+- [ ] **F0.7 Marketing site** — `public-nyaya/marketing`: static HTML/CSS landing.
+  - Verify: opens in browser; no build step required.
+- [ ] **F0.8 Synthetic seed data generator** — deterministic (fixed seed) generators for users, cases, documents, lawyers (JSON output; DB insertion wired when tables exist).
+  - Verify: determinism unit test (same seed → byte-identical output); CLI run produces expected counts.
+- [ ] **F0.9 CI + test infrastructure** — GitHub Actions (backend: ruff, mypy, pytest unit; integration: pytest + Testcontainers MySQL/Redis; frontend: tsc + vite build), pytest markers, coverage baseline.
+  - Verify: full local test run green (unit + integration); workflow YAML lint-valid; CI green on push.
+
+**Phase 0 gate:** CI green, stack boots from compose, health green, seed deterministic.
+→ commit per feature, push after each, then tag `phase-0` + push tag.
+
+## Phase 1 — Identity & Consent (arch §37.2)
+
+Goal: citizens and lawyers can register, verify, log in, manage sessions/profiles,
+and exercise the consent ledger.
+
+- [ ] **F1.1 Identity migrations** — `users`, `user_profiles`, `user_sessions`, `user_consents`, `email_verifications`, `audit_logs` + gazetteer seed (states, districts, cities, localities).
+  - Verify: alembic upgrade on Testcontainers; gazetteer counts sane; indexes present.
+- [ ] **F1.2 Registration** — `POST /auth/register` (argon2id 19MiB/iter2/par1, T&C version check, consent capture, verification email, single TXN per §33.1).
+  - Verify: integration test full flow; 409 `auth.email_exists`; audit row written.
+- [ ] **F1.3 Email verification** — `POST /auth/verify-email` (single-use token).
+  - Verify: happy path + wrong/expired token → 404 `auth.token_invalid`.
+- [ ] **F1.4 Login / logout** — `POST /auth/login` (argon2 check, session cookie `nl_session` HttpOnly/Secure/SameSite=Lax, sliding expiry 30d citizen / 12h admin, brute-force lockout 5/15min), `POST /auth/logout`.
+  - Verify: session isolation test; lockout after 5 failures; wrong creds → 401 `auth.invalid_credentials`.
+- [ ] **F1.5 Password reset + change** — `POST /auth/password-reset` (always 200, no oracle), `/confirm` (single-use 30-min token, kills all sessions), `POST /auth/change-password`.
+  - Verify: replay rejected; all other sessions invalidated; negative tests.
+- [ ] **F1.6 Session management** — `GET /users/me/sessions`, `DELETE /users/me/sessions/{id}`, `POST /users/me/sessions/logout-all`.
+  - Verify: kill/logout-all evict Redis cache + DB rows.
+- [ ] **F1.7 Profile CRUD** — `GET /users/me`, `PUT /users/me/profile` with gazetteer validation.
+  - Verify: unknown location → 422 `user.unknown_location`; valid update persists.
+- [ ] **F1.8 Consent ledger** — `GET /consents`, `POST /consents/{purpose}/withdraw` (append-only rows, snapshot helper, sweep job enqueued).
+  - Verify: withdrawal reflected in ledger + sweep job; snapshot immutability test.
+- [ ] **F1.9 Audit log writer** — global writer, PII redaction on write.
+  - Verify: audit rows present for every mutation in integration tests.
+- [ ] **F1.10 Rate limiting** — auth 10/min/IP+email, general 300/min (Redis counters).
+  - Verify: limiter test exhausts quota → 429.
+- [ ] **F1.11 Frontend** — auth screens (register w/ consent checkboxes, login, verify, reset), account settings (profile, sessions, logout-all), consent center.
+  - Verify: Playwright-free manual check + build passes; API client generated from OpenAPI.
+- [ ] **F1.12 Negative isolation tests** — wrong token, expired token, cross-user session access.
+  - Verify: §21.1/§21.2 endpoints pass negative suite; audit rows present for every mutation.
+
+**Phase 1 gate:** new user completes the whole identity journey; withdrawn consent
+reflected in ledger + sweep. → tag `phase-1`.
+
+## Phase 2 — Drive Connection (arch §37.3)
+
+Goal: users connect Google Drive; LegalLib tree bootstrapped; encrypted tokens; sync
+sweep — zero-storage is real.
+
+- [ ] **F2.1 Drive migrations** — `drive_connections`, `drive_folders`, `drive_permissions`, `drive_sync_logs`.
+  - Verify: alembic upgrade; `slot_code` structural columns present.
+- [ ] **F2.2 OAuth flow** — `POST /drive/connect` (state + PKCE, min scope `drive.file`), `GET /drive/callback` (scope assertion, code exchange).
+  - Verify: mock-Google integration tests: state mismatch → 400, scope creep rejected.
+- [ ] **F2.3 Token encryption** — AES-256-GCM envelope (KEK in secrets, per-row DEK, `token_key_version`).
+  - Verify: crypto round-trip + KEK rotation test; **no plaintext token in DB dump** (dump-grep test).
+- [ ] **F2.4 `drive.bootstrap_tree` worker** — idempotent LegalLib root + case slots; `drive_folders.status` drives retries.
+  - Verify: double-run test; partial failure leaves `pending` and recovers (mock Drive).
+- [ ] **F2.5 Sync sweep** — read-only metadata walk, deletion detection, `drive_sync_logs`.
+  - Verify: deleted root folder detected within one sweep; sweep diff test.
+- [ ] **F2.6 Disconnect / resync + circuit breaker** — remote revocation best-effort after commit; breaker opens after 5×502/503 in 30s.
+  - Verify: disconnect destroys tokens locally; breaker state-machine test (F-2 refresh storm).
+- [ ] **F2.7 Frontend** — connect screen (permission explainer), accounts screen (status, last sync, resync), sync-paused badge.
+  - Verify: build passes; connect → accounts flow renders.
+- [ ] **F2.8 Drive E2E** — connect → root folder exists → disconnect → tokens destroyed → reconnect.
+  - Verify: E2E against mock/staging Drive.
+
+**Phase 2 gate:** connect/disconnect cycle clean; deleted root detected; no plaintext
+tokens in dump. → tag `phase-2`.
+
+## Phase 3 — Citizen Case Management (arch §37.4)
+
+Goal: citizen core — case with standardized number, Drive folder, document upload,
+timeline/progress, privacy.
+
+- [ ] **F3.1 Cases + courts migrations** — §8.2 cases domain (12 tables incl. `case_number_sequences`, `case_status_history`), `case_pending_actions`, §8.6 courts (5 tables), gazetteer top-ups.
+  - Verify: alembic upgrade; FK/index audit.
+- [ ] **F3.2 Case-number generator** — `91-SS-D-YYMMDD-CCCC-NAME` (≤62, VARCHAR(80)); allocation via `INSERT … ON DUPLICATE KEY UPDATE last_seq = LAST_INSERT_ID(last_seq+1)` inside the case-creation TXN; `UNIQUE(case_number)` final guard; overflow at 9999 → 409 `case.sequence_exhausted`.
+  - Verify: **T1–T15 all green** (concurrency, overflow, normalisation, immutability, rollback, deep-link, draft pruning).
+- [ ] **F3.3 Case creation TXN** — consent gate, category/division check, sequence allocation, `cases`+`case_events`+`case_playbook_state`+audit, enqueue `drive.bootstrap_tree`.
+  - Verify: atomicity test (inject failure mid-TXN → no partial rows); 50 parallel creates → unique numbers, no gaps.
+- [ ] **F3.4 Case read/update** — `GET /cases`, `GET /cases/{id}`, `PATCH /cases/{id}` (title only — **never** case_number; lint rule).
+  - Verify: cross-user read → 404 (not 403); case_number immutable (no setter, test T11).
+- [ ] **F3.5 Category tree service + admin editor** — divisions/categories/subcategories, M:N `case_category_divisions`; changes affect new cases only.
+  - Verify: mismatch → 422 `category_division_mismatch`; admin CRUD audited.
+- [ ] **F3.6 Court registry + bulk import** — 25 HCs (28 seat rows) + SC seeded; `court_levels` vs `court_bench_types` separate; import dry-run capable.
+  - Verify: seed counts; import per-row error list; `court.bench_not_applicable` 422.
+- [ ] **F3.7 Upload-credential minting** — folder-scoped, 900s TTL, Redis single-use counter, quota pre-check.
+  - Verify: bad slot → 422 `doc.bad_slot`; quota → 402 `doc.quota`; TTL expiry.
+- [ ] **F3.8 import-complete** — idempotent `(case_id, drive_file_id)`; metadata verify; single TXN.
+  - Verify: replay is a no-op (T-9); missing file → 404 `doc.not_found_in_drive`.
+- [ ] **F3.9 Timeline** — curated/manual entries, verify action.
+  - Verify: create/verify flow; events appended.
+- [ ] **F3.10 Playbook state + missing-doc register** — progress %, missing docs, resolve action.
+  - Verify: progression test; resolve updates register + events.
+- [ ] **F3.11 Privacy: export + account deletion** — `POST /privacy/export` (job), `POST /privacy/delete-account` (14-day grace → tombstone, financial records survive PII-redacted).
+  - Verify: export job runs; deletion cascade + Drive cleanup job after commit.
+- [ ] **F3.12 Frontend** — case wizard, citizen dashboard (grid, progress ring, next action), case tabs (documents/timeline/progress), category+court pickers, privacy center.
+  - Verify: build passes; wizard → number → folder → upload journey renders.
+- [ ] **F3.13 Ownership-isolation negative suite** — user A gets 404 on user B's resources, parametrized per endpoint.
+  - Verify: suite green for every owner-scoped endpoint.
+
+**Phase 3 gate:** T1–T15 green in CI; isolation suite green; citizen creates a case,
+sees number + folder, uploads 3 documents. → tag `phase-3`.
+
+## Phase 4 — AI Processing (arch §37.5)
+
+Goal: documents become traceable knowledge — extraction, analysis, summaries, chat —
+with fact-traceability (B-8) and tmpfs-only original handling (§34.1).
+
+- [ ] **F4.1 AI migrations** — extraction/analysis tables, `ai_summaries`, `ai_jobs`, `ai_calls`, conversations (`conversation_sessions`, `conversation_messages`).
+  - Verify: alembic upgrade.
+- [ ] **F4.2 Extract worker** — download → tmpfs → PyMuPDF → PaddleOCR (ta+en, ≥90% gate) → Tesseract fallback → chunks (~512 tok / 128 overlap, page-aware) → wipe (finally-block + boot sweep).
+  - Verify: pipeline on synthetic docs (text + scanned image); tmpfs dir empty after run.
+- [ ] **F4.3 `ai_jobs` state machine** — queued→running→done/failed, lease, retry, requeue, beat reaper.
+  - Verify: kill worker mid-job → requeue → clean re-run (F-3).
+- [ ] **F4.4 AI worker** — facts, metadata, summary drafts; citation gate (uncited → retry once → `needs_review`); confidence floor 0.6; 7-layer hallucination defense.
+  - Verify: citation integrity (every fact → source page); needs_review path.
+- [ ] **F4.5 Context assembly + chat SSE** — §15.3 assembly, streaming, rolling summaries every ~20 msgs, final-row persistence.
+  - Verify: "what did we discuss yesterday?" answered from history without reprocessing.
+- [ ] **F4.6 Summary accept/regenerate** — versioned, supersede chain.
+  - Verify: accept → 409 on re-accept; regenerate enqueues job.
+- [ ] **F4.7 `ai_calls` ledger + cost accounting** — hash+size (not content), `usage_ledger`.
+  - Verify: ledger complete for every model call; cost-per-case sanity check.
+- [ ] **F4.8 Consent gating** — `ai_processing` consent gates every model call; withdrawal stops new jobs (workers re-check).
+  - Verify: withdrawal mid-pipeline stops queued jobs.
+- [ ] **F4.9 Frontend** — analysis view (citations, needs-review), summary cards, chat pane (SSE, citation chips, disclaimer), job progress.
+  - Verify: build passes; streaming renders.
+- [ ] **F4.10 Eval gate** — 50-query × 4-language golden set (fact-recall ≥90%, citation-validity 100%, Tamil OCR ≥90%), prompt-injection suite, nightly traceability audit.
+  - Verify: eval gate green; audit passes.
+
+**Phase 4 gate:** pipeline E2E green; crash-recovery green; ledger complete. → tag `phase-4`.
+
+## Phase 5 — Lawyer Marketplace (arch §37.6)
+
+Goal: lawyers onboard; citizens discover them honestly (Recommended = merit, Premium
+= badge, CD-9); enquiries flow with consent snapshots.
+
+- [ ] **F5.1 Lawyer migrations** — 9 lawyer tables + `pricing_plans` seed (premium placeholder, O-3).
+  - Verify: alembic upgrade.
+- [ ] **F5.2 Lawyer registration + onboarding** — `POST /auth/register?role=lawyer` (users+lawyers+lawyer_profiles+consents).
+  - Verify: 1:1 user↔lawyer; audit row.
+- [ ] **F5.3 Profile/qualifications/areas/locations CRUD** — gazetteer-validated; ≤10 areas; photo/cert refs validated against `drive_documents`.
+  - Verify: unknown locality → 422; areas limit → 422 `lawyer.areas_limit`.
+- [ ] **F5.4 Bar verification queue + admin decision** — manual review at launch (O-7); evidence in lawyer's own Drive (time-boxed admin read grants).
+  - Verify: submit → decide → notification; `verification.decided` 409.
+- [ ] **F5.5 Discovery scoring** — composite score weights v1 (geo .35, spec .25, verification .15, completeness .15, availability .10) in `system_settings` (versioned); SPATIAL geo search; Premium (badge only, CD-9) + Recommended sections; impression logging.
+  - Verify: scoring determinism + weight-sum validation; ranking stability on synthetic population.
+- [ ] **F5.6 Enquiry flow** — consent snapshot, rate limit 3/day/lawyer, respond/decline.
+  - Verify: lifecycle tests; `enquiry.rate_limited` 429.
+- [ ] **F5.7 Premium subscription state** — plan selection; `premium_status='active'` iff active subscription w/ `expires_at>now`; expiry → drops to Recommended.
+  - Verify: invariant test; refund/suspension → removed from both sections.
+- [ ] **F5.8 Frontend** — lawyer dashboard, editors, verification status; citizen search (filters, Recommended/Premium distinction), enquiry composer + inbox.
+  - Verify: build passes; onboarding → search → enquiry journey renders.
+- [ ] **F5.9 Negative suite** — zero cross-lawyer data leakage; invisible/suspended → 404.
+  - Verify: suite green.
+
+**Phase 5 gate:** discovery E2E green; weights changeable from admin without deploy. → tag `phase-5`.
+
+## Phase 6 — Payments & Notifications (arch §37.7)
+
+Goal: money and messages — report tiers, premium subscriptions, refunds, notification
+center.
+
+- [ ] **F6.1 Payment + notification migrations** — `payments`, `invoices`, `refunds`, `subscriptions`, `notifications`.
+  - Verify: alembic upgrade; `gateway_event_id` UNIQUE.
+- [ ] **F6.2 Payment intent** — `POST /payments/intent` (Razorpay behind `PaymentProvider`), idempotency key.
+  - Verify: duplicate intent → 409 `payment.duplicate_intent`; order created.
+- [ ] **F6.3 Webhook handler** — HMAC verify, `gateway_event_id` idempotency, single grant TXN, entitlement routing (report / premium / senior review).
+  - Verify: replay storm (10× same event → one grant); bad signature → 400 + alert.
+- [ ] **F6.4 Invoices + payment history** — `GET /payments`, `GET /invoices/{id}`.
+  - Verify: owner-scoped reads; 404 cross-user.
+- [ ] **F6.5 Refunds** — admin, `refunds` table, gateway call after commit, ≤ paid.
+  - Verify: `refund.exceeds_paid` 409; refund → subscription revoked → badge removed.
+- [ ] **F6.6 Notification service** — create, read, read-all, unread counts (Redis cache).
+  - Verify: fan-out test; deep links resolve.
+- [ ] **F6.7 Premium-expiry sweep** — beat job; expiry → Recommended; refund/suspension → removed.
+  - Verify: sweep transition test.
+- [ ] **F6.8 Frontend** — checkout flow, payment history + invoices, notification bell, premium status/renewal screens.
+  - Verify: build passes; purchase cycle renders.
+- [ ] **F6.9 Idempotency + entitlement tests** — replay, out-of-order; every entitlement change audit-logged.
+  - Verify: suite green.
+
+**Phase 6 gate:** full purchase cycle in staging sandbox; replayed webhook changes
+nothing; refund reverses entitlement within one sweep. → tag `phase-6`.
+
+## Phase 7 — Reports, Admin & Analytics (arch §37.8)
+
+Goal: traceable reports + full admin console + analytics.
+
+- [ ] **F7.1 Report assembler** — tiers by document volume (B-4), facts cited to pages, senior-review block; PDF in tmpfs → signed download link 24h.
+  - Verify: ₹3,999 report renders with 100% of claims cited.
+- [ ] **F7.2 Report viewer** — citations, page jumps, print.
+  - Verify: build passes; page jumps work.
+- [ ] **F7.3 Admin console** — users, lawyers, verification, categories, courts, premium, settings, recommendation weights (all A-modules).
+  - Verify: admin CRUD + audit trail completeness.
+- [ ] **F7.4 Admin MFA step-up + role matrix** — TOTP step-up on every admin mutation; roles citizen/lawyer/admin.support/ops/finance/super.
+  - Verify: role-matrix tests; mutation without step-up rejected.
+- [ ] **F7.5 Analytics** — nightly snapshot jobs, dashboards, PII redaction.
+  - Verify: snapshot vs raw tables reconciliation test (row-exact).
+- [ ] **F7.6 Audit explorer** — filter by actor/action/target/date.
+  - Verify: finds any seeded mutation.
+- [ ] **F7.7 Admin app** — `public-nyaya/admin` React app (separate from citizen/lawyer SPA).
+  - Verify: build passes; §36.3 admin journey renders.
+- [ ] **F7.8 Export bundles** — privacy export completeness.
+  - Verify: bundle completeness test.
+
+**Phase 7 gate:** admin performs every §36.3 step; report citation test green;
+analytics reconcile. → tag `phase-7`.
+
+## Phase 8 — Hardening & Launch (arch §37.9)
+
+Goal: prove under load and in failure, close compliance, cut over to production.
+
+- [ ] **F8.1 k6 load profiles** — auth, search, chat, upload-credential at 10×.
+  - Verify: p95 < 300 ms at 2× peak.
+- [ ] **F8.2 Chaos drills** — kill api/worker/mysql-primary per §34.4 scenarios.
+  - Verify: zero data-loss in any scenario.
+- [ ] **F8.3 Backup/restore drill** — DB + KEK + config; RPO ≤ 24h, RTO ≤ 4h.
+  - Verify: restore to clean instance in < 1 h.
+- [ ] **F8.4 Alert tuning** — Prometheus rules, Sentry triage.
+  - Verify: alert fires on induced failure.
+- [ ] **F8.5 Performance pass** — index review, N+1 hunt, pool sizing, partitioning check (audit_logs, ai_calls monthly).
+  - Verify: perf benchmarks before/after.
+- [ ] **F8.6 OpenAPI freeze** — additive-only rule; client regeneration.
+  - Verify: contract diff check in CI.
+- [ ] **F8.7 Security review** — §34.3 threat model walked line by line; secret rotation; DPDP consent-record export test.
+  - Verify: review checklist signed.
+- [ ] **F8.8 Coverage gates** — ≥80% services, 100% case-number + payment idempotency modules.
+  - Verify: coverage report in CI.
+- [ ] **F8.9 Full regression** — all phases green twice in a row; Playwright full journeys (§36.1–36.3); k6 soak 4h at 2× peak.
+  - Verify: regression suite ×2.
+- [ ] **F8.10 Launch checklist + runbook v1** — incident, rollback, data deletion, gateway incident; on-call rota.
+  - Verify: checklist signed; runbook reviewed.
+
+**Phase 8 gate:** all §26 launch-gate items ticked. → tag `phase-8` (LAUNCH).
+
+## Post-launch (NOT built before Phase 8 gate)
+
+- [ ] **P9 Secure Transfer** — `secure-transfer/` segment (impl doc P9).
+- [ ] **P10 Private Nyaya** — `private-nyaya/` segment; firm model per CD-10 (separate deployment per firm).
+
+---
+
+## Changelog
+
+| Date | Event |
+|---|---|
+| 2026-12-31 | PROGRESS.md created; both plans read in full; G-1…G-12 resolutions recorded; Phase 0 started. |
