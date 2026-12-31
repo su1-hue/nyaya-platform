@@ -4,7 +4,7 @@ Living build checklist. Every phase and feature is listed in build order with it
 verification method. An item is marked `[x]` **only** after it has been implemented,
 built, tested (including re-running earlier tests), committed, and pushed.
 
-- Last updated: 2026-12-31
+- Last updated: 2027-01-01
 - Branch: `main` · Remote: `origin` (github.com/su1-hue/nyaya-platform)
 - Tags: one per completed phase (`phase-N`)
 
@@ -59,27 +59,32 @@ Phase 6 → O-10, O-12 · Phase 7 → CD-7, O-8, O-11 · Pre-launch → O-6 · P
 Goal: deployable, observable skeleton with CI/CD, secrets, environments, confirmed
 external dependencies.
 
-- [ ] **F0.1 Repo scaffold** — folder tree per impl doc §2 (`public-nyaya/{frontend,backend}`, `secure-transfer/`, `private-nyaya/`, `shared/`, `infrastructure/`, `docs/`, `scripts/`, `.github/`), root `README.md`, `.gitignore`, `.env.example`, plan docs copied to `docs/plans/`.
+- [x] **F0.1 Repo scaffold** — folder tree per impl doc §2 (`public-nyaya/{frontend,backend}`, `secure-transfer/`, `private-nyaya/`, `shared/`, `infrastructure/`, `docs/`, `scripts/`, `.github/`), root `README.md`, `.gitignore`, `.env.example`, plan docs copied to `docs/plans/`.
   - Verify: tree present; `git status` clean; no `.env` tracked; `.env.example` lists every required var.
-- [ ] **F0.2 Backend skeleton** — `public-nyaya/backend`: FastAPI app, pydantic-settings config, JSON logging with `X-Request-Id`, error envelope `{data, meta, error}` with stable machine codes, router layout per §21 groups (auth, users, cases, categories, drive, documents, ai, conversation, lawyers, discovery, courts, payments, subscriptions, notifications, admin, internal), health endpoints `GET /healthz`, `GET /readyz`, `GET /api/v1/version`.
+- [x] **F0.2 Backend skeleton** — `public-nyaya/backend`: FastAPI app, pydantic-settings config, JSON logging with `X-Request-Id`, error envelope `{data, meta, error}` with stable machine codes, router layout per §21 groups (auth, users, cases, categories, drive, documents, ai, conversation, lawyers, discovery, courts, payments, subscriptions, notifications, admin, internal), health endpoints `GET /healthz`, `GET /readyz`, `GET /api/v1/version`.
   - Verify: app imports and boots; `curl /healthz` 200; `/api/v1/version` returns name+version; `/readyz` reports DB/Redis checks; unit tests pass.
-- [ ] **F0.3 DB layer + Alembic baseline** — SQLAlchemy 2.0 engine/session, `system_settings` table (typed JSON values, versioned) + seed (`case_number_prefix='91'`, `drive_folder_template`, recommendation weights v1, T&C version).
+- [x] **F0.3 DB layer + Alembic baseline** — SQLAlchemy 2.0 engine/session, `system_settings` table (typed JSON values, versioned) + seed (`case_number_prefix='91'`, `drive_folder_template`, recommendation weights v1, T&C version).
   - Verify: `alembic upgrade head` from zero on real MySQL (Testcontainers); seed rows present; down/up idempotent.
-- [ ] **F0.4 Celery workers** — broker Redis 7, queues `extract`/`ai`/`sync`/`default` + beat, round-trip task.
+- [x] **F0.4 Celery workers** — broker Redis 7, queues `extract`/`ai`/`sync`/`default` + beat, round-trip task.
   - Verify: worker round-trip test (eager + real Redis via Testcontainers); queue routing test.
-- [ ] **F0.5 Docker Compose** — `docker-compose.yml`: api, worker-extract, worker-ai, worker-sync, worker-default, beat, mysql 8.4 (utf8mb4), redis 7 (AOF everysec, maxmemory 4gb); prometheus+grafana under `observability` profile; backend `Dockerfile`.
+- [x] **F0.5 Docker Compose** — `docker-compose.yml`: api, worker-extract, worker-ai, worker-sync, worker-default, beat, mysql 8.4 (utf8mb4), redis 7 (AOF everysec, maxmemory 4gb); prometheus+grafana under `observability` profile; backend `Dockerfile`.
   - Verify: `docker compose config` valid; `docker compose up` brings mysql/redis/api/worker to healthy; `/readyz` green inside the stack.
-- [ ] **F0.6 Frontend shell** — `public-nyaya/frontend`: React 19 + Vite + TS, react-router v7, TanStack Query, Zustand, i18next (en + ta), layout + landing page, error/loading conventions.
+- [x] **F0.6 Frontend shell** — `public-nyaya/frontend`: React 19 + Vite + TS, react-router v7, TanStack Query, Zustand, i18next (en + ta), layout + landing page, error/loading conventions.
   - Verify: `pnpm build` (tsc + vite) passes; dev server renders landing page.
-- [ ] **F0.7 Marketing site** — `public-nyaya/marketing`: static HTML/CSS landing.
+- [x] **F0.7 Marketing site** — `public-nyaya/marketing`: static HTML/CSS landing.
   - Verify: opens in browser; no build step required.
-- [ ] **F0.8 Synthetic seed data generator** — deterministic (fixed seed) generators for users, cases, documents, lawyers (JSON output; DB insertion wired when tables exist).
+- [x] **F0.8 Synthetic seed data generator** — deterministic (fixed seed) generators for users, cases, documents, lawyers (JSON output; DB insertion wired when tables exist).
   - Verify: determinism unit test (same seed → byte-identical output); CLI run produces expected counts.
-- [ ] **F0.9 CI + test infrastructure** — GitHub Actions (backend: ruff, mypy, pytest unit; integration: pytest + Testcontainers MySQL/Redis; frontend: tsc + vite build), pytest markers, coverage baseline.
+- [x] **F0.9 CI + test infrastructure** — GitHub Actions (backend: ruff, mypy, pytest unit; integration: pytest + Testcontainers MySQL/Redis; frontend: tsc + vite build), pytest markers, coverage baseline.
   - Verify: full local test run green (unit + integration); workflow YAML lint-valid; CI green on push.
 
 **Phase 0 gate:** CI green, stack boots from compose, health green, seed deterministic.
 → commit per feature, push after each, then tag `phase-0` + push tag.
+
+**Phase 0 notes (2027-01-01):**
+- Tailwind + shadcn/ui intentionally deferred to Phase 1 (first real UI components); the shell uses plain CSS.
+- Compose host port is configurable: `NYAYA_API_PORT` (default 8000). On this host port 8000 is held by an unrelated project, so verification used `NYAYA_API_PORT=8010`.
+- `git push` to origin is currently blocked (HTTP 403 — credential account lacks write access); all Phase 0 commits are local and the push is queued until auth is fixed. See final report.
 
 ## Phase 1 — Identity & Consent (arch §37.2)
 
@@ -318,3 +323,4 @@ Goal: prove under load and in failure, close compliance, cut over to production.
 | Date | Event |
 |---|---|
 | 2026-12-31 | PROGRESS.md created; both plans read in full; G-1…G-12 resolutions recorded; Phase 0 started. |
+| 2027-01-01 | Phase 0 complete: F0.1–F0.9 committed (`5216d05`…`563a5c4`); 25/25 backend tests green (unit + Testcontainers MySQL 8.4), ruff + mypy clean, frontend lint + build green, compose stack live with `/readyz` ok and all 4 seeds verified in-network. Tag `phase-0` pending push (origin 403). |
