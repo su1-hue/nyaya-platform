@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,9 +19,21 @@ from app.core.request_context import request_id_var
 from app.db.models.identity import EmailVerification, User, UserConsent, UserProfile
 from app.db.models.system_settings import SystemSetting
 from app.db.session import get_db
-from app.schemas.auth import LoginRequest, RegisterRequest, VerifyEmailRequest
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    LoginRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    RegisterRequest,
+    VerifyEmailRequest,
+)
 from app.services.audit import hash_ip, write_audit
-from app.services.email import EmailSender, get_email_sender, verification_email
+from app.services.email import (
+    EmailSender,
+    get_email_sender,
+    reset_password_email,
+    verification_email,
+)
 from app.services.lockout import get_login_lockout, lockout_key
 from app.services.password import (
     UnsupportedHashError,
@@ -28,10 +41,14 @@ from app.services.password import (
     hash_password,
     verify_password,
 )
+from app.services.ratelimit import counter_key, get_counter
 from app.services.sessions import (
     SESSION_COOKIE,
     create_session,
+    evict_session_cache,
+    get_current_user,
     resolve_session,
+    revoke_all_sessions,
     revoke_session,
     session_ttl,
 )
@@ -366,3 +383,165 @@ def logout(
     response = JSONResponse(content=success_envelope({"ok": True}, request_id_var.get()))
     response.delete_cookie(SESSION_COOKIE, path="/")
     return response
+
+
+# --- password reset + change (arch §21.1, §33.1) -----------------------------
+
+RESET_ISSUANCE_LIMIT = 3  # tokens/hour/user, §8.1.6
+_RESET_WINDOW = timedelta(hours=1)
+
+
+@router.post("/password-reset")
+def password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+    sender: EmailSender = Depends(get_email_sender),  # noqa: B008
+) -> dict:
+    """Request a password-reset link (arch §21.1, §33.1).
+
+    Always returns 200 ``{"sent": true}`` — unknown emails behave exactly
+    like known ones (no account-existence oracle). Issuance is limited to
+    3 tokens/hour/user (§8.1.6, Redis counter); a new token supersedes any
+    outstanding one, so at most one reset link is live per user.
+    """
+    email = payload.email.lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is not None and user.status == "active":
+        count = get_counter().incr(counter_key("reset", email), _RESET_WINDOW)
+        if count <= RESET_ISSUANCE_LIMIT:
+            now = utcnow()
+            token = generate_token()
+            stale = db.scalars(
+                select(EmailVerification).where(
+                    EmailVerification.user_id == user.id,
+                    EmailVerification.purpose == "password_reset",
+                    EmailVerification.consumed_at.is_(None),
+                )
+            ).all()
+            for row in stale:
+                row.consumed_at = now  # superseded; row kept for the audit trail
+            db.add(
+                EmailVerification(
+                    user_id=user.id,
+                    purpose="password_reset",
+                    token_hash=hash_token(token),
+                    expires_at=now + TOKEN_TTL,
+                )
+            )
+            write_audit(
+                db,
+                action="auth.password_reset_requested",
+                actor_id=user.id,
+                actor_ip=_client_ip(request),
+                target_kind="user",
+                target_id=user.id,
+                after_state={"superseded": len(stale)},
+            )
+            db.commit()
+            try:
+                sender.send(reset_password_email(email, token, get_settings().public_base_url))
+            except Exception:  # noqa: BLE001 - delivery is best-effort
+                logger.exception("failed to send password reset email to %s", email)
+    return success_envelope({"sent": True}, request_id_var.get())
+
+
+@router.post("/password-reset/confirm")
+def password_reset_confirm(
+    payload: PasswordResetConfirmRequest,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> dict:
+    """Set a new password with the single-use reset token (arch §21.1, §33.1).
+
+    Kills every session of the account (single UPDATE + Redis flush, §22.2)
+    so a stolen session cannot survive the reset. Unknown, consumed, and
+    expired tokens all map to 404 ``auth.token_invalid`` (no oracle).
+    """
+    now = utcnow()
+    row = db.scalar(
+        select(EmailVerification).where(
+            EmailVerification.token_hash == hash_token(payload.token),
+            EmailVerification.purpose == "password_reset",
+            EmailVerification.consumed_at.is_(None),
+        )
+    )
+    if row is None:
+        raise AppError(
+            "auth.token_invalid",
+            "The reset token is invalid or has already been used.",
+            status_code=404,
+        )
+    if row.expires_at < now:
+        _fail_token_attempt(db, row, now)
+        db.commit()
+        raise AppError(
+            "auth.token_invalid",
+            "The reset token has expired.",
+            status_code=404,
+        )
+
+    user = db.get(User, row.user_id)
+    if user is None:
+        raise AppError(
+            "auth.token_invalid",
+            "The reset token is invalid or has already been used.",
+            status_code=404,
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    row.consumed_at = now
+    revoked_ids = revoke_all_sessions(db, user.id)
+    write_audit(
+        db,
+        action="auth.password_reset",
+        actor_id=user.id,
+        target_kind="user",
+        target_id=user.id,
+        after_state={"sessions_revoked": len(revoked_ids)},
+    )
+    db.commit()
+    for session_id in revoked_ids:
+        evict_session_cache(session_id)
+    return success_envelope({"ok": True}, request_id_var.get())
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> dict:
+    """Change the password of the authenticated user (arch §21.1, §33.1).
+
+    Revokes every other session (the current one survives, so the user is
+    not logged out mid-page). Wrong current password → 401
+    ``auth.wrong_password``.
+    """
+    if user.password_hash is None:
+        raise AppError(
+            "auth.wrong_password", "The current password is incorrect.", status_code=401
+        )
+    try:
+        verify_password(payload.current_password, user.password_hash)
+    except (WrongPasswordError, UnsupportedHashError):
+        raise AppError(
+            "auth.wrong_password", "The current password is incorrect.", status_code=401
+        ) from None
+
+    current_session_id = request.cookies.get(SESSION_COOKIE)
+    user.password_hash = hash_password(payload.new_password)
+    revoked_ids = revoke_all_sessions(db, user.id, except_session_id=current_session_id)
+    write_audit(
+        db,
+        action="auth.password_changed",
+        actor_id=user.id,
+        actor_ip=_client_ip(request),
+        target_kind="user",
+        target_id=user.id,
+        after_state={"other_sessions_revoked": len(revoked_ids)},
+    )
+    db.commit()
+    for session_id in revoked_ids:
+        evict_session_cache(session_id)
+    return success_envelope({"ok": True}, request_id_var.get())

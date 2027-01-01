@@ -93,3 +93,18 @@ def verification_email(to: str, token: str, base_url: str) -> EmailMessage:
     )
     text = f"Verify your Nyaya account: {url} (expires in 30 minutes)."
     return EmailMessage(to=to, subject=subject, html=html, text=text, tags=("verify_email",))
+
+
+def reset_password_email(to: str, token: str, base_url: str) -> EmailMessage:
+    """Password-reset message with the single-use token link (30-min TTL, §22.2)."""
+    url = f"{base_url.rstrip('/')}/auth/reset?token={token}"
+    subject = "Reset your Nyaya password"
+    html = (
+        "<p>We received a request to reset the password for your Nyaya account.</p>"
+        f'<p><a href="{url}">{url}</a></p>'
+        "<p>The link expires in 30 minutes and can be used only once. If you did "
+        "not request a reset, you can ignore this email — your password will not "
+        "change.</p>"
+    )
+    text = f"Reset your Nyaya password: {url} (expires in 30 minutes, single-use)."
+    return EmailMessage(to=to, subject=subject, html=html, text=text, tags=("password_reset",))

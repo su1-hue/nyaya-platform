@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from fastapi import Depends, Request
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -197,6 +197,30 @@ def revoke_session(db: Session, session_id: str) -> None:
         update(UserSession).where(UserSession.session_id == session_id).values(revoked_at=now)
     )
     db.commit()
+    _cache_evict(session_id)
+
+
+def revoke_all_sessions(
+    db: Session, user_id: int, *, except_session_id: str | None = None
+) -> list[str]:
+    """Soft-revoke every active session of a user in one UPDATE (§22.2).
+
+    Optionally spares one session (the caller's, for change-password).
+    Returns the revoked session ids so the caller can flush the cache
+    after its own commit — the caller owns the transaction (§33.1 TXN ✔).
+    """
+    now = utcnow()
+    conditions = [UserSession.user_id == user_id, UserSession.revoked_at.is_(None)]
+    if except_session_id is not None:
+        conditions.append(UserSession.session_id != except_session_id)
+    session_ids = list(db.scalars(select(UserSession.session_id).where(*conditions)))
+    if session_ids:
+        db.execute(update(UserSession).where(*conditions).values(revoked_at=now))
+    return session_ids
+
+
+def evict_session_cache(session_id: str) -> None:
+    """Cache eviction for callers outside this module (bulk revocations)."""
     _cache_evict(session_id)
 
 
