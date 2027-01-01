@@ -7,6 +7,7 @@ import re
 import secrets
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,10 +18,23 @@ from app.core.request_context import request_id_var
 from app.db.models.identity import EmailVerification, User, UserConsent, UserProfile
 from app.db.models.system_settings import SystemSetting
 from app.db.session import get_db
-from app.schemas.auth import RegisterRequest, VerifyEmailRequest
+from app.schemas.auth import LoginRequest, RegisterRequest, VerifyEmailRequest
 from app.services.audit import hash_ip, write_audit
 from app.services.email import EmailSender, get_email_sender, verification_email
-from app.services.password import hash_password
+from app.services.lockout import get_login_lockout, lockout_key
+from app.services.password import (
+    UnsupportedHashError,
+    WrongPasswordError,
+    hash_password,
+    verify_password,
+)
+from app.services.sessions import (
+    SESSION_COOKIE,
+    create_session,
+    resolve_session,
+    revoke_session,
+    session_ttl,
+)
 from app.services.tokens import (
     MAX_TOKEN_ATTEMPTS,
     TOKEN_TTL,
@@ -238,3 +252,117 @@ def verify_email(
     )
     db.commit()
     return success_envelope({"ok": True}, request_id_var.get())
+
+
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+@router.post("/login")
+def login(
+    payload: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> JSONResponse:
+    """Authenticate and issue the ``nl_session`` cookie (arch §21.1, §22.2).
+
+    Wrong credentials (unknown email or bad password) are indistinguishable:
+    both return 401 ``auth.invalid_credentials`` (no account-existence oracle).
+    Five failures per (email, IP) lock the pair for 15 minutes (423
+    ``auth.locked``), with progressive backoff on repeat lockouts.
+    """
+    email = payload.email.lower()
+    ip = _client_ip(request)
+    lockout = get_login_lockout()
+    key = lockout_key(email, ip)
+
+    if lockout.is_locked(key):
+        raise AppError(
+            "auth.locked",
+            "Too many failed login attempts. Try again in a few minutes.",
+            status_code=423,
+        )
+
+    user = db.scalar(select(User).where(User.email == email))
+    password_ok = False
+    if user is not None and user.password_hash:
+        try:
+            verify_password(payload.password, user.password_hash)
+            password_ok = True
+        except (WrongPasswordError, UnsupportedHashError):
+            password_ok = False
+
+    if user is None or not password_ok or user.status != "active":
+        lockout.record_failure(key)
+        raise AppError(
+            "auth.invalid_credentials",
+            "Invalid email or password.",
+            status_code=401,
+        )
+
+    lockout.reset(key)
+    now = utcnow()
+    user.last_login_at = now
+    session = create_session(db, user, ip=ip, user_agent=request.headers.get("user-agent"))
+    write_audit(
+        db,
+        action="auth.login",
+        actor_id=user.id,
+        actor_ip=ip,
+        target_kind="user",
+        target_id=user.id,
+        after_state={"role": user.role, "device": session.device_label},
+    )
+    db.commit()
+
+    data = {
+        "session_cookie": SESSION_COOKIE,
+        "user": {
+            "id": user.logical_code,
+            "role": user.role,
+            "email_verified": user.email_verified_at is not None,
+        },
+    }
+    response = JSONResponse(content=success_envelope(data, request_id_var.get()))
+    response.set_cookie(
+        SESSION_COOKIE,
+        session.session_id,
+        max_age=int(session_ttl(user.role).total_seconds()),
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@router.post("/logout")
+def logout(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> JSONResponse:
+    """Revoke the caller's session (arch §21.1, §22.2)."""
+    session_id = request.cookies.get(SESSION_COOKIE)
+    if not session_id:
+        raise AppError("auth.invalid_session", "Authentication is required.", status_code=401)
+    info = resolve_session(db, session_id)
+    if info is None:
+        raise AppError(
+            "auth.invalid_session", "Session is invalid or has expired.", status_code=401
+        )
+
+    revoke_session(db, session_id)
+    write_audit(
+        db,
+        action="auth.logout",
+        actor_id=info.user_id,
+        actor_ip=_client_ip(request),
+        target_kind="user",
+        target_id=info.user_id,
+        after_state={"session_revoked": True},
+    )
+    db.commit()
+
+    response = JSONResponse(content=success_envelope({"ok": True}, request_id_var.get()))
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
