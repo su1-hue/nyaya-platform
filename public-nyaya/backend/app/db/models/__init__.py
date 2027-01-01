@@ -1,5 +1,11 @@
 """Model registry — import every model so Base.metadata is complete."""
 
+from app.db.models.drive import (
+    DriveConnection,
+    DriveFolder,
+    DrivePermission,
+    DriveSyncLog,
+)
 from app.db.models.gazetteer import City, District, Locality, State
 from app.db.models.identity import (
     AuditLog,
@@ -18,6 +24,10 @@ __all__ = [
     "City",
     "DeletionRequest",
     "District",
+    "DriveConnection",
+    "DriveFolder",
+    "DrivePermission",
+    "DriveSyncLog",
     "EmailVerification",
     "Locality",
     "State",
