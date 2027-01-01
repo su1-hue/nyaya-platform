@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, success_envelope
 from app.core.request_context import request_id_var
-from app.db.models.identity import User, UserSession
+from app.db.models.gazetteer import City, District, Locality, State
+from app.db.models.identity import User, UserConsent, UserProfile, UserSession
 from app.db.session import get_db
+from app.schemas.users import UpdateProfileRequest
 from app.services.audit import write_audit
 from app.services.sessions import (
     SESSION_COOKIE,
@@ -24,6 +26,145 @@ from app.services.tokens import utcnow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+# --- profile (arch §21.2, §33.2) ---------------------------------------------
+
+
+def _profile_payload(profile: UserProfile) -> dict:
+    return {
+        "full_name": profile.full_name,
+        "phone": profile.phone,
+        "date_of_birth": profile.date_of_birth.isoformat() if profile.date_of_birth else None,
+        "preferred_language": profile.preferred_language,
+        "home_state_id": profile.home_state_id,
+        "home_city_id": profile.home_city_id,
+        "avatar_drive_file_id": profile.avatar_drive_file_id,
+        "bio": profile.bio,
+    }
+
+
+def _validate_locations(db: Session, payload: UpdateProfileRequest) -> None:
+    """Gazetteer validation per §33.2 — unknown or inconsistent location → 422."""
+    if payload.home_state_id is not None:
+        state = db.get(State, payload.home_state_id)
+        if state is None or not state.is_active:
+            raise AppError("user.unknown_location", "Unknown home state.", status_code=422)
+    if payload.home_city_id is not None:
+        city = db.get(City, payload.home_city_id)
+        if city is None or not city.is_active:
+            raise AppError("user.unknown_location", "Unknown home city.", status_code=422)
+        if payload.home_state_id is not None:
+            district = db.get(District, city.district_id)
+            if district is None or district.state_id != payload.home_state_id:
+                raise AppError(
+                    "user.unknown_location",
+                    "City does not belong to the given state.",
+                    status_code=422,
+                )
+    if payload.home_locality_id is not None:
+        locality = db.get(Locality, payload.home_locality_id)
+        if locality is None or not locality.is_active:
+            raise AppError("user.unknown_location", "Unknown home locality.", status_code=422)
+        if payload.home_city_id is not None and locality.city_id != payload.home_city_id:
+            raise AppError(
+                "user.unknown_location",
+                "Locality does not belong to the given city.",
+                status_code=422,
+            )
+
+
+@router.get("/me")
+def get_me(
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> dict:
+    """Own identity + profile + current consent state (arch §21.2, §33.2).
+
+    Read-only: no audit, no TXN (§33.2). Consents are the latest row per
+    purpose from the append-only ledger.
+    """
+    profile = db.get(UserProfile, user.id)
+    rows = db.scalars(
+        select(UserConsent).where(UserConsent.user_id == user.id).order_by(UserConsent.id.desc())
+    ).all()
+    latest: dict[str, UserConsent] = {}
+    for row in rows:
+        latest.setdefault(row.purpose, row)
+    data = {
+        "user": {
+            "id": user.logical_code,
+            "email": user.email,
+            "email_verified": user.email_verified_at is not None,
+            "role": user.role,
+            "locale": user.locale,
+            "mfa_enabled": user.mfa_enabled,
+            "last_login_at": user.last_login_at.isoformat() + "Z" if user.last_login_at else None,
+            "created_at": user.created_at.isoformat() + "Z",
+        },
+        "profile": _profile_payload(profile) if profile else None,
+        "consents": [
+            {
+                "purpose": row.purpose,
+                "granted": row.consented,
+                "version": row.terms_version,
+                "granted_at": row.consented_at.isoformat() + "Z",
+                "withdrawn_at": row.withdrawn_at.isoformat() + "Z" if row.withdrawn_at else None,
+            }
+            for row in latest.values()
+        ],
+    }
+    return success_envelope(data, request_id_var.get())
+
+
+@router.put("/me/profile")
+def update_profile(
+    payload: UpdateProfileRequest,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> dict:
+    """Edit the display/contact profile (arch §21.2, §33.2).
+
+    State/city/locality are validated against the gazetteer (unknown or
+    inconsistent → 422 ``user.unknown_location``). ``home_locality_id`` is
+    validated but not persisted — the §8.1.2 table has no locality column.
+    Single TXN + audit.
+    """
+    profile = db.get(UserProfile, user.id)
+    if profile is None:
+        raise AppError("user.profile_missing", "Profile is missing.", status_code=500)
+
+    _validate_locations(db, payload)
+
+    before = {
+        "full_name": profile.full_name,
+        "phone": profile.phone,
+        "preferred_language": profile.preferred_language,
+        "home_state_id": profile.home_state_id,
+        "home_city_id": profile.home_city_id,
+    }
+    profile.full_name = payload.display_name
+    profile.phone = payload.phone
+    profile.preferred_language = payload.language
+    profile.home_state_id = payload.home_state_id
+    profile.home_city_id = payload.home_city_id
+    write_audit(
+        db,
+        action="user.profile_updated",
+        actor_id=user.id,
+        target_kind="user",
+        target_id=user.id,
+        before_state=before,
+        after_state={
+            "full_name": payload.display_name,
+            "phone": payload.phone,
+            "preferred_language": payload.language,
+            "home_state_id": payload.home_state_id,
+            "home_city_id": payload.home_city_id,
+        },
+    )
+    db.commit()
+    return success_envelope({"profile": _profile_payload(profile)}, request_id_var.get())
 
 
 # --- session management (arch §21.2, §33.2) ----------------------------------
