@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,6 +15,7 @@ from app.core.audit_guard import install_audit_guard
 from app.core.config import get_settings
 from app.core.errors import AppError, error_envelope
 from app.core.logging import configure_logging
+from app.core.rate_limit import rate_limit_dependency
 from app.core.request_context import request_id_var
 from app.modules import api_router
 from app.modules.health import router as health_router
@@ -31,10 +32,13 @@ def create_app() -> FastAPI:
 
         sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.env)
 
+    # App-level: rate limiting runs before endpoint dependencies (i.e.
+    # before session auth) for every /api/v1 route (arch §23.3, F1.10).
     app = FastAPI(
         title="Nyaya API",
         version=__version__,
         docs_url="/docs" if not settings.is_production else None,
+        dependencies=[Depends(rate_limit_dependency)],
     )
 
     # Innermost: runs inside the request-id context so the guard can read
@@ -55,7 +59,11 @@ def create_app() -> FastAPI:
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         rid = request.headers.get("X-Request-Id", "-")
-        return JSONResponse(status_code=exc.status_code, content=error_envelope(exc, rid))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_envelope(exc, rid),
+            headers=exc.headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

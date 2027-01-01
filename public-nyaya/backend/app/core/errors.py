@@ -14,12 +14,14 @@ class AppError(Exception):
         message: str,
         status_code: int = 400,
         details: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.details = details
+        self.headers = headers
 
 
 def success_envelope(data: Any, request_id: str) -> dict[str, Any]:

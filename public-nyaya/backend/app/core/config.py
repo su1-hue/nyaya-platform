@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     # --- Public URLs ---
     public_base_url: str = "http://localhost:5173"
 
+    # --- Rate limiting (arch §23.3: auth 10/min/IP+email, general 300/min) ---
+    auth_rate_limit_per_min: int = 10
+    general_rate_limit_per_min: int = 300
+
     # --- Google Drive (Phase 2) ---
     drive_client_id: str = ""
     drive_client_secret: str = ""
