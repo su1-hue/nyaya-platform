@@ -17,11 +17,17 @@ from app.core.request_context import request_id_var
 from app.db.models.identity import EmailVerification, User, UserConsent, UserProfile
 from app.db.models.system_settings import SystemSetting
 from app.db.session import get_db
-from app.schemas.auth import RegisterRequest
+from app.schemas.auth import RegisterRequest, VerifyEmailRequest
 from app.services.audit import hash_ip, write_audit
 from app.services.email import EmailSender, get_email_sender, verification_email
 from app.services.password import hash_password
-from app.services.tokens import TOKEN_TTL, generate_token, hash_token, utcnow
+from app.services.tokens import (
+    MAX_TOKEN_ATTEMPTS,
+    TOKEN_TTL,
+    generate_token,
+    hash_token,
+    utcnow,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -169,3 +175,66 @@ def register(
         "verification_sent_at": now.isoformat() + "Z",
     }
     return success_envelope(data, request_id_var.get())
+
+
+def _fail_token_attempt(db: Session, row: EmailVerification, now) -> None:
+    """Count a failed verification; lock the token after 5 attempts (§22.2)."""
+    row.attempts += 1
+    if row.attempts >= MAX_TOKEN_ATTEMPTS:
+        row.consumed_at = now
+
+
+@router.post("/verify-email")
+def verify_email(
+    payload: VerifyEmailRequest,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> dict:
+    """Confirm the registered email with the single-use token (arch §21.1, §33.1).
+
+    Unknown, consumed, or expired tokens all map to 404 auth.token_invalid
+    (no oracle). The token row is marked consumed, not deleted, so the
+    attempts/audit trail survives (§8.1.6).
+    """
+    now = utcnow()
+    row = db.scalar(
+        select(EmailVerification).where(
+            EmailVerification.token_hash == hash_token(payload.token),
+            EmailVerification.purpose == "verify_email",
+            EmailVerification.consumed_at.is_(None),
+        )
+    )
+    if row is None:
+        raise AppError(
+            "auth.token_invalid",
+            "The verification token is invalid or has already been used.",
+            status_code=404,
+        )
+    if row.expires_at < now:
+        _fail_token_attempt(db, row, now)
+        db.commit()
+        raise AppError(
+            "auth.token_invalid",
+            "The verification token has expired.",
+            status_code=404,
+        )
+
+    user = db.get(User, row.user_id)
+    if user is None:
+        raise AppError(
+            "auth.token_invalid",
+            "The verification token is invalid or has already been used.",
+            status_code=404,
+        )
+
+    user.email_verified_at = now
+    row.consumed_at = now
+    write_audit(
+        db,
+        action="auth.email_verified",
+        actor_id=user.id,
+        target_kind="user",
+        target_id=user.id,
+        after_state={"email_verified": True},
+    )
+    db.commit()
+    return success_envelope({"ok": True}, request_id_var.get())

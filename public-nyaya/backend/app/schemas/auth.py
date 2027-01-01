@@ -31,3 +31,7 @@ class RegisterResponse(BaseModel):
     user_id: str
     email_verified: bool
     verification_sent_at: str
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
