@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import __version__
+from app.core.audit_guard import install_audit_guard
 from app.core.config import get_settings
 from app.core.errors import AppError, error_envelope
 from app.core.logging import configure_logging
@@ -35,6 +36,10 @@ def create_app() -> FastAPI:
         version=__version__,
         docs_url="/docs" if not settings.is_production else None,
     )
+
+    # Innermost: runs inside the request-id context so the guard can read
+    # the request id after the response (arch §8.8.1, F1.9).
+    install_audit_guard(app)
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):

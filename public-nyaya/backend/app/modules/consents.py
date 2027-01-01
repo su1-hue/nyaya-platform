@@ -17,7 +17,7 @@ from app.core.request_context import request_id_var
 from app.db.models.identity import AuditLog, User, UserConsent
 from app.db.session import get_db
 from app.schemas.users import WithdrawConsentRequest
-from app.services.audit import hash_ip, write_audit
+from app.services.audit import hash_ip, mark_audit_handled, write_audit
 from app.services.sessions import get_current_user
 from app.services.tokens import utcnow
 
@@ -108,9 +108,10 @@ def withdraw_consent(
     """Withdraw a consent — append-only new row + audit + sweep job (§21.2, §22.6).
 
     The original row is never mutated; a new row with ``consented=0``
-    records the withdrawal (same consent event: same ``terms_version``
-    and ``consented_at``). Unknown purpose or nothing granted → 404
-    ``consent.unknown_purpose``. Already withdrawn → idempotent no-op.
+    records the withdrawal (same ``terms_version``; its own timestamps).
+    Unknown purpose or nothing granted → 404 ``consent.unknown_purpose``.
+    Already withdrawn → idempotent no-op (no row, no audit — the guard is
+    told explicitly so it does not write a fallback row either).
     """
     if purpose not in VALID_PURPOSES:
         raise AppError("consent.unknown_purpose", "Unknown consent purpose.", status_code=404)
@@ -121,6 +122,7 @@ def withdraw_consent(
             "consent.unknown_purpose", "No consent to withdraw for this purpose.", status_code=404
         )
     if not latest.consented:
+        mark_audit_handled(request_id_var.get())
         return success_envelope(
             {"ok": True, "effect": CONSENT_EFFECTS[purpose]}, request_id_var.get()
         )
