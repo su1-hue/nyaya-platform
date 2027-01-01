@@ -58,10 +58,10 @@ def test_alembic_upgrade_from_zero_and_seeds(mysql_url):
         "case_number_prefix",
         "drive_folder_template",
         "recommendation_weights_v1",
-        "tc_version",
+        "terms_current_version",
     }
     assert _as_json(rows["case_number_prefix"]) == "91"
-    assert _as_json(rows["tc_version"]) == "1.0.0"
+    assert _as_json(rows["terms_current_version"]) == "2026.12.29-1"
     weights = _as_json(rows["recommendation_weights_v1"])
     assert abs(sum(weights.values()) - 1.0) < 1e-9
     template = _as_json(rows["drive_folder_template"])

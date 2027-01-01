@@ -22,6 +22,10 @@ class AppError(Exception):
         self.details = details
 
 
+def success_envelope(data: Any, request_id: str) -> dict[str, Any]:
+    return {"data": data, "meta": {"request_id": request_id}, "error": None}
+
+
 def error_envelope(error: AppError, request_id: str) -> dict[str, Any]:
     return {
         "data": None,

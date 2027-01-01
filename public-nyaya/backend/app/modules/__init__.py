@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from app.modules import (
     admin,
     ai,
+    auth,
     cases,
     categories,
     conversation,
@@ -27,6 +28,7 @@ from app.modules import (
 
 api_router = APIRouter()
 for _module in (
+    auth,
     users,
     cases,
     categories,

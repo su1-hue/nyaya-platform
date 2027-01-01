@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://localhost:6379/0"
 
+    # --- Public URLs ---
+    public_base_url: str = "http://localhost:5173"
+
     # --- Google Drive (Phase 2) ---
     drive_client_id: str = ""
     drive_client_secret: str = ""

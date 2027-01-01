@@ -6,6 +6,8 @@ import logging
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import __version__
@@ -49,6 +51,18 @@ def create_app() -> FastAPI:
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         rid = request.headers.get("X-Request-Id", "-")
         return JSONResponse(status_code=exc.status_code, content=error_envelope(exc, rid))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """422s use the same {data, meta, error} envelope (arch §21.0)."""
+        rid = request.headers.get("X-Request-Id", "-")
+        error = AppError(
+            "validation.error",
+            "Request validation failed.",
+            status_code=422,
+            details=jsonable_encoder(exc.errors()),
+        )
+        return JSONResponse(status_code=422, content=error_envelope(error, rid))
 
     app.include_router(health_router)
     app.include_router(api_router, prefix="/api/v1")
