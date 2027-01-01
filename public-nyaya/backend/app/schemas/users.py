@@ -23,3 +23,9 @@ class UpdateProfileRequest(BaseModel):
     home_state_id: int | None = Field(default=None, ge=1)
     home_city_id: int | None = Field(default=None, ge=1)
     home_locality_id: int | None = Field(default=None, ge=1)
+
+
+class WithdrawConsentRequest(BaseModel):
+    """POST /consents/{purpose}/withdraw (arch §21.2)."""
+
+    reason: str | None = Field(default=None, max_length=500)

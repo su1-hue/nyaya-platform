@@ -13,6 +13,7 @@ from app.modules import (
     auth,
     cases,
     categories,
+    consents,
     conversation,
     courts,
     discovery,
@@ -30,6 +31,7 @@ api_router = APIRouter()
 for _module in (
     auth,
     users,
+    consents,
     cases,
     categories,
     drive,
