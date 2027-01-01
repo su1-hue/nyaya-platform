@@ -91,8 +91,9 @@ external dependencies.
 Goal: citizens and lawyers can register, verify, log in, manage sessions/profiles,
 and exercise the consent ledger.
 
-- [ ] **F1.1 Identity migrations** — `users`, `user_profiles`, `user_sessions`, `user_consents`, `email_verifications`, `audit_logs` + gazetteer seed (states, districts, cities, localities).
+- [x] **F1.1 Identity migrations** — `users`, `user_profiles`, `user_sessions`, `user_consents`, `email_verifications`, `audit_logs` + gazetteer seed (states, districts, cities, localities).
   - Verify: alembic upgrade on Testcontainers; gazetteer counts sane; indexes present.
+  - Done 2027-01-01: migration `0002` (12 tables, FK order, utf8mb4_0900_ai_ci, DATETIME(3), ENUMs); gazetteer seed 37 states / 38 TN districts / 38 cities / 32 Chennai localities; SPATIAL + FULLTEXT indexes; offline SQL verified; 30 unit + 9 integration tests green; ruff + mypy clean. Deviations noted: `centroid_point` NOT NULL on states/districts (MySQL forbids SPATIAL on nullable); MySQL SRID 4326 WKT is lat-first; `system_settings` collate aligned to §8.0.
 - [ ] **F1.2 Registration** — `POST /auth/register` (argon2id 19MiB/iter2/par1, T&C version check, consent capture, verification email, single TXN per §33.1).
   - Verify: integration test full flow; 409 `auth.email_exists`; audit row written.
 - [ ] **F1.3 Email verification** — `POST /auth/verify-email` (single-use token).
@@ -323,4 +324,5 @@ Goal: prove under load and in failure, close compliance, cut over to production.
 | Date | Event |
 |---|---|
 | 2026-12-31 | PROGRESS.md created; both plans read in full; G-1…G-12 resolutions recorded; Phase 0 started. |
-| 2027-01-01 | Phase 0 complete: F0.1–F0.9 committed (`5216d05`…`563a5c4`); 25/25 backend tests green (unit + Testcontainers MySQL 8.4), ruff + mypy clean, frontend lint + build green, compose stack live with `/readyz` ok and all 4 seeds verified in-network. Tag `phase-0` pending push (origin 403). |
+| 2027-01-01 | Phase 0 complete: F0.1–F0.9 committed (`5216d05`…`563a5c4`); 25/25 backend tests green (unit + Testcontainers MySQL 8.4), ruff + mypy clean, frontend lint + build green, compose stack live with `/readyz` ok and all 4 seeds verified in-network. Tag `phase-0` pushed (origin 403 cleared on its own). |
+| 2027-01-01 | F1.1 identity migrations + gazetteer seed committed and pushed: migration `0002` (12 tables incl. gazetteer with SPATIAL/FULLTEXT indexes, `POINT SRID 4326`), seed 37/38/38/32 rows; 30 unit + 9 integration tests green, ruff + mypy clean. |

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 
 def test_readyz_ok_when_dependencies_up(client, monkeypatch):
-    import app.db.session as session_mod
     import redis as redis_lib
+
+    import app.db.session as session_mod
 
     class _FakeConn:
         def execute(self, *args, **kwargs):
