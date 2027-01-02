@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     drive_redirect_uri: str = "http://localhost:8000/api/v1/drive/callback"
     drive_scope: str = "https://www.googleapis.com/auth/drive.file"
     drive_token_kek: str = ""
+    #: Current KEK version (§9.5 rotation); archived KEKs live in
+    #: ``NYAYA_DRIVE_TOKEN_KEK_V<n>`` env vars (n < current).
+    drive_token_key_version: int = 1
 
     # --- AI model endpoint (Phase 4) ---
     model_endpoint_url: str = ""

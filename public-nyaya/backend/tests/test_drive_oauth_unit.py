@@ -16,7 +16,7 @@ import pytest
 from app.core.config import get_settings
 from app.services import drive_crypto
 from app.services.drive_crypto import (
-    KEY_VERSION,
+    DEFAULT_KEY_VERSION,
     DriveCryptoError,
     decrypt_refresh_token,
     destroy_tokens,
@@ -225,7 +225,7 @@ def test_parse_id_token_rejects_malformed():
 def test_crypto_round_trip():
     kek = base64.b64decode(KEK)
     blob, nonce, version = encrypt_refresh_token("1///refresh-secret", kek=kek)
-    assert version == KEY_VERSION
+    assert version == DEFAULT_KEY_VERSION
     assert len(nonce) == 12
     assert b"refresh-secret" not in blob  # no plaintext in the stored bytes
     assert decrypt_refresh_token(blob, nonce, version, kek=kek) == "1///refresh-secret"
@@ -248,11 +248,14 @@ def test_crypto_wrong_kek_rejected():
         drive_crypto.decrypt_refresh_token(blob, nonce, version, kek=other)
 
 
-def test_crypto_unknown_key_version_rejected():
+def test_crypto_unknown_key_version_rejected(monkeypatch):
+    monkeypatch.setenv("NYAYA_DRIVE_TOKEN_KEK", KEK)
+    get_settings.cache_clear()
     kek = base64.b64decode(KEK)
     blob, nonce, _ = encrypt_refresh_token("rt", kek=kek)
+    # no KEK is configured for version 99 -> decryption must refuse
     with pytest.raises(DriveCryptoError):
-        drive_crypto.decrypt_refresh_token(blob, nonce, 99, kek=kek)
+        drive_crypto.decrypt_refresh_token(blob, nonce, 99)
 
 
 def test_crypto_budget_enforced():
